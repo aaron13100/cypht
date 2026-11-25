@@ -96,6 +96,17 @@ class Hm_MessagesStore {
             const responses = Array.from(pendingResponses.values());
             pendingResponses.clear();
 
+            // A label has one response for all accounts. A newer load may have saved even an empty page.
+            if (this.path === 'tag' && !responses[0].folder_status) {
+                const [label] = responses;
+                const hasRows = Object.keys(label.formatted_message_list || {}).length > 0;
+                const cached = this.retrieveFromLocalStorage();
+                if (!hasRows || this.rows.length || cached?.rows?.length || (!storedMessages && cached)) {
+                    label.resolvePromise(label);
+                    return;
+                }
+            }
+
             responses.forEach(({ formatted_message_list: updatedMessages, pages, folder_status, do_not_flag_as_read_on_open, sourceId }) => {
                 // count and pages only available in non-combined pages where there is only one ajax call, so it is safe to overwrite
                 this.count = folder_status && Object.values(folder_status)[0]?.messages;
@@ -106,7 +117,10 @@ class Hm_MessagesStore {
                     this.flagAsReadOnOpen = !do_not_flag_as_read_on_open;
                 }
 
-                if (this.sources[sourceId]) {
+                // A label response replaces the whole page, even if list_page changed from 1 to "1".
+                if (this.path === 'tag') {
+                    this.rows = [];
+                } else if (this.sources[sourceId]) {
                     this.rows = this.rows.filter(row => !this.sources[sourceId].includes(row['1']));
                 }
                 this.sources[sourceId] = Object.keys(updatedMessages);
@@ -272,6 +286,9 @@ class Hm_MessagesStore {
 
         fetchedRowsValues.forEach(fetchedRow => {
             const isNew = !actualRows.some(actualRow => {
+                if (this.path === 'tag') {
+                    return actualRow[1] === fetchedRow[1];
+                }
                 return $(actualRow['0']).data('uid') === $(fetchedRow['0']).data('uid');
             });
             if (isNew) {
@@ -293,7 +310,9 @@ class Hm_MessagesStore {
                 Hm_Ajax.request(
                     config,
                     (response) => {
-                        if (response) {
+                        const hook = initialConfig.find(item => item.name === 'hm_ajax_hook')?.value;
+                        const imapList = ['ajax_imap_folder_display', 'ajax_imap_message_list', 'ajax_imap_search'].includes(hook);
+                        if (response && (!imapList || response.folder_status)) {
                             response.sourceId = store.hashObject(initialConfig); // Do not use this config object because the request appends a "hm_page_key" entry, which would change the hash
                             resolve(response);
                         } else {

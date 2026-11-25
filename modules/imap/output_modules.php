@@ -1415,6 +1415,12 @@ class Hm_Output_snooze_msg_control extends Hm_Output_Module {
  */
 class Hm_Output_imap_message_source extends Hm_Output_Module {
     protected function output() {
+        $source = $this->get('msg_source', '');
+        if ($source === '') {
+            return '<div class="alert alert-danger" role="alert">'.
+                $this->html_safe($this->trans('Could not load the message source.')).'</div>';
+        }
+
         $res = '<div class="w-auto mx-auto p-5">';
         $res .= '
         <div class="d-flex flex-column gap-2 mb-4">
@@ -1425,9 +1431,7 @@ class Hm_Output_imap_message_source extends Hm_Output_Module {
         </div>
         </div>
         ';
-        if($this->get('msg_source')){
-            $res .= '<div><pre class="msg_source">'.$this->html_safe($this->get('msg_source')).'</pre></div>';
-        }
+        $res .= '<div><pre class="msg_source">'.$this->html_safe($source).'</pre></div>';
         $res .= '</div>';
         return $res;
     }

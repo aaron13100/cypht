@@ -262,10 +262,10 @@ if (!class_exists('Hm_IMAP')) {
          */
         public function disconnect() {
             $command = "LOGOUT\r\n";
+            $this->send_command($command);
+            $this->get_response();
             $this->state = 'disconnected';
             $this->selected_mailbox = false;
-            $this->send_command($command);
-            $result = $this->get_response();
             if (is_resource($this->handle)) {
                 fclose($this->handle);
             }
@@ -278,6 +278,9 @@ if (!class_exists('Hm_IMAP')) {
          */
         public function authenticate($username, $password) {
             $this->get_capability();
+            if (!$this->isReadable()) {
+                return false;
+            }
             /* Implicit TLS is already encrypted. Otherwise STARTTLS must succeed before
              * any login command: a failed upgrade used to fall through and send the
              * password on the plaintext socket. No STARTTLS capability still returns true. */
@@ -308,10 +311,19 @@ if (!class_exists('Hm_IMAP')) {
             }
             switch (mb_strtolower($this->auth)) {
                 case 'cram-md5':
-                    $this->banner = $this->fgets(1024);
+                    /* Otherwise the initial CAPABILITY response included the greeting. */
+                    if ($this->no_caps) {
+                        $this->banner = $this->fgets(1024, true);
+                        if (!$this->isReadable()) {
+                            return false;
+                        }
+                    }
                     $cram1 = 'AUTHENTICATE CRAM-MD5' . "\r\n";
                     $this->send_command($cram1);
                     $response = $this->get_response();
+                    if (!$this->isReadable() || !isset($response[0]) || !str_starts_with($response[0], '+')) {
+                        return false;
+                    }
                     $challenge = base64_decode(substr(trim($response[0]), 1));
                     $pass = str_repeat(chr(0x00), (64-strlen($password)));
                     $ipad = str_repeat(chr(0x36), 64);
@@ -332,7 +344,7 @@ if (!class_exists('Hm_IMAP')) {
             }
             $res = $this->get_response();
             $authed = false;
-            if (is_array($res) && !empty($res)) {
+            if ($this->isReadable() && !empty($res)) {
                 $response = array_pop($res);
                 if (!$this->auth) {
                     if (isset($res[1])) {
@@ -360,7 +372,7 @@ if (!class_exists('Hm_IMAP')) {
             } else {
                 $this->debug[] = 'Log in for ' . $username . ' FAILED';
             }
-            return $authed;
+            return $authed && $this->isReadable();
         }
 
         /**
@@ -566,6 +578,9 @@ if (!class_exists('Hm_IMAP')) {
             $command = 'LIST (SPECIAL-USE) "" "*"'."\r\n";
             $this->send_command($command);
             $res = $this->get_response(false, true);
+            if (!$this->isReadable()) {
+                return [];
+            }
             foreach ($res as $row) {
                 foreach ($row as $atom) {
                     if (in_array(mb_strtolower(mb_substr($atom, 1)), $types, true)) {
@@ -595,6 +610,9 @@ if (!class_exists('Hm_IMAP')) {
             $delim = false;
             $inbox = false;
             $commands = $this->build_list_commands($lsub, $mailbox, $keyword, $children_capability);
+            if (!$this->isReadable()) {
+                return [];
+            }
 
             $cache_command = implode('', array_map(function($v) { return $v[0]; }, $commands)).(string)$mailbox.(string)$keyword;
             $cache = $this->check_cache($cache_command);
@@ -608,6 +626,9 @@ if (!class_exists('Hm_IMAP')) {
 
                 $this->send_command($command);
                 $result = $this->get_response($this->folder_max, true);
+                if (!$result || !$this->isReadable()) {
+                    return [];
+                }
 
                 if (!$children_capability) {
                     $delim = $result[0][count($result[0]) - 2];
@@ -1049,6 +1070,9 @@ if (!class_exists('Hm_IMAP')) {
             }
             $this->send_command($command);
             $res = $this->get_response(false, true);
+            if (!$this->isReadable()) {
+                return [];
+            }
             $status = $this->check_response($res, true);
             $tags = array('X-GM-MSGID' => 'google_msg_id', 'X-GM-THRID' => 'google_thread_id', 'X-GM-LABELS' => 'google_labels', 'UID' => 'uid', 'FLAGS' => 'flags', 'RFC822.SIZE' => 'size', 'INTERNALDATE' => 'internal_date');
             $junk = array('X-AUTO-BCC', 'MESSAGE-ID', 'IN-REPLY-TO', 'REFERENCES', 'X-SNOOZED', 'X-SCHEDULE', 'X-PROFILE-ID', 'X-DELIVERY', 'LIST-ARCHIVE', 'SUBJECT', 'FROM', 'CONTENT-TYPE', 'TO', '(', ')', ']', 'X-PRIORITY', 'DATE', 'X-MS-EXCHANGE-CALENDAR-SERIES-INSTANCE-ID', 'SENDER');
@@ -1302,6 +1326,9 @@ if (!class_exists('Hm_IMAP')) {
             }
             $this->send_command($command);
             $result = $this->get_response(false, true);
+            if (!$this->isReadable()) {
+                return [];
+            }
             while (isset($result[0][0]) && isset($result[0][1]) && $result[0][0] == '*' && mb_strtoupper($result[0][1]) == 'OK') {
                 array_shift($result);
             }
@@ -1681,9 +1708,10 @@ if (!class_exists('Hm_IMAP')) {
                 $command = "UID FETCH $uid BODY[$message_part]\r\n";
             }
             $this->send_command($command);
-            $result = $this->fgets(1024);
+            $this->stream_size = 0;
+            $result = $this->fgets(1024, true);
             $size = false;
-            if (preg_match("/\{(\d+)\}\r\n/", $result, $matches)) {
+            if ($this->isReadable() && preg_match("/\{(\d+)\}\r\n/", $result, $matches)) {
                 $size = $matches[1];
                 $this->stream_size = $size;
                 $this->current_stream_size = 0;
@@ -1697,28 +1725,24 @@ if (!class_exists('Hm_IMAP')) {
          * useful for avoiding memory consumption when dealing with large
          * attachments
          * @param int $size chunk size to read using fgets
-         * @return string chunk of the streamed message
+         * @return string|false chunk of the streamed message, or false at the end
          */
         public function read_stream_line($size=1024) {
             if ($this->stream_size) {
+                $remaining = $this->stream_size - $this->current_stream_size;
                 $res = $this->fgets(1024);
-                while(mb_substr($res, -2) != "\r\n") {
+                while ($this->isReadable() && strlen($res) < $remaining && !str_ends_with($res, "\r\n")) {
                     $res .= $this->fgets($size);
                 }
-                if ($res && $this->check_response(array($res), false, false)) {
-                    $res = false;
-                }
-                if ($res) {
-                    $this->current_stream_size += mb_strlen($res);
-                }
-                if ($this->current_stream_size >= $this->stream_size) {
+                /* The FETCH closing syntax may follow the literal on the same line. */
+                $res = substr($res, 0, $remaining);
+                $this->current_stream_size += strlen($res);
+                if ($this->current_stream_size >= $this->stream_size || !$this->isReadable()) {
                     $this->stream_size = 0;
                 }
+                return $res === '' ? false : $res;
             }
-            else {
-                $res = false;
-            }
-            return $res;
+            return false;
         }
 
         /**
@@ -1883,7 +1907,9 @@ if (!class_exists('Hm_IMAP')) {
                 if ($status) {
                     unset($this->list_sub_folders[$key]);
                 } else {
-                    $this->debug[] = str_replace('A'.$this->command_count, '', $result[0]);
+                    if (isset($result[0])) {
+                        $this->debug[] = str_replace('A'.$this->command_count, '', $result[0]);
+                    }
                     return false;
                 }
             }
@@ -1921,10 +1947,10 @@ if (!class_exists('Hm_IMAP')) {
             if ($status) {
                 return true;
             }
-            else {
+            if (isset($result[0])) {
                 $this->debug[] = str_replace('A'.$this->command_count, '', $result[0]);
-                return false;
             }
+            return false;
         }
 
         /**
@@ -1947,10 +1973,10 @@ if (!class_exists('Hm_IMAP')) {
             if ($status) {
                 return true;
             }
-            else {
-                $this->debug[] =  str_replace('A'.$this->command_count, '', $result[0]);
-                return false;
+            if (isset($result[0])) {
+                $this->debug[] = str_replace('A'.$this->command_count, '', $result[0]);
             }
+            return false;
         }
 
         /**
@@ -2106,12 +2132,7 @@ if (!class_exists('Hm_IMAP')) {
             }
             $this->send_command($command);
             $result = $this->fgets();
-            if (mb_substr($result, 0, 1) == '+') {
-                return true;
-            }
-            else {
-                return false;
-            }
+            return $this->isReadable() && str_starts_with($result, '+');
         }
 
         /**
@@ -2279,7 +2300,7 @@ if (!class_exists('Hm_IMAP')) {
          * @return array array of all matching parts from the message
          */
         public function search_bodystructure($struct, $search_flds, $all=true, $res=array()) {
-            return $this->struct_object->recursive_search($struct, $search_flds, $all, $res);
+            return ($this->struct_object ?: new Hm_IMAP_Struct(array(), $this))->recursive_search($struct, $search_flds, $all, $res);
         }
 
         /* ------------------ EXTENSIONS --------------------------------------- */

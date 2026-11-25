@@ -429,12 +429,13 @@ async function select_imap_folder(path, page = 1, reload, processInTheBackground
     messages.forceGithubRefresh = forceGithubRefresh;
     await messages.load(reload, processInTheBackground, false, () => {
         if (processInTheBackground || Hm_Utils.rows().length) {
-            for (let row of messages.rows) {
-                row = $(row['0']);
-                const rowUid = row.data('uid');
-                const tableRow = Hm_Utils.tbody().find(`tr[data-uid="${rowUid}"]`);
+            // Label rows can share a UID across accounts and folders. Their first class is the full message key.
+            for (const [index, entry] of messages.rows.entries()) {
+                const row = $(entry[0]);
+                const tableRow = path === 'tag'
+                    ? Hm_Utils.rows().filter((_, current) => current.classList[0] === entry[1])
+                    : Hm_Utils.tbody().find(`tr[data-uid="${row.data('uid')}"]`);
                 if (!tableRow.length) {
-                    const index = messages.rows.map(r => $(r['0']).data('uid')).indexOf(rowUid);
                     if ((Hm_Utils.rows().length - 1) >= index) {
                         Hm_Utils.rows().eq(index).before(row);
                     } else {
@@ -445,7 +446,10 @@ async function select_imap_folder(path, page = 1, reload, processInTheBackground
                 }
             }
             Hm_Utils.rows().each(function() {
-                if (!messages.getRowByUid($(this).data('uid'))) {
+                const present = path === 'tag'
+                    ? messages.rows.some(entry => entry[1] === this.classList[0])
+                    : messages.getRowByUid($(this).data('uid'));
+                if (!present) {
                     $(this).remove();
                 }
             });
@@ -484,7 +488,10 @@ var setup_imap_folder_page = async function(listPath, listPage = 1) {
     $('.add_source').on("click", add_imap_combined_source);
     $('.refresh_link').on("click", function(e) {
         e.preventDefault();
-        store.removeFromLocalStorage();
+        // A label refresh needs the previous rows if one account is unavailable.
+        if (listPath !== 'tag') {
+            store.removeFromLocalStorage();
+        }
         if ($('.imap_keyword').val()) {
             $('#imap_filter_form').trigger('submit');
         }
@@ -597,7 +604,9 @@ function preFetchMessageContent(msgPart, uid, path) {
         {'name': 'folder', 'value': detail.folder},
         {'name': 'imap_prefetch', 'value': true}
     ], (res) => {
-        Hm_Utils.save_to_local_storage(getMessageStorageKey(uid, path), JSON.stringify(res));
+        if (res.folder_status) {
+            Hm_Utils.save_to_local_storage(getMessageStorageKey(uid, path), JSON.stringify(res));
+        }
     }, null, true)
 }
 
@@ -810,6 +819,9 @@ var get_message_content = function(msg_part, uid, list_path, listParent, detail,
                 {'name': 'imap_server_id', 'value': detail.server_id},
                 {'name': 'folder', 'value': detail.folder}],
                 function(res) {
+                    if (!res.folder_status) {
+                        return;
+                    }
                     if (res.msg_text === '<div class="msg_text_inner"></div>' && noupdate) {
                         const modal = new Hm_Modal({
                             title: 'Message not found',

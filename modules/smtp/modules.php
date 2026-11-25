@@ -55,37 +55,43 @@ class Hm_Handler_load_smtp_is_imap_draft extends Hm_Handler_Module {
         if (array_key_exists('imap_draft', $this->request->get)
             && array_key_exists('list_path', $this->request->get)
             && array_key_exists('uid', $this->request->get)) {
+            $this->session->set('uploaded_files', array());
             $path = explode('_', $this->request->get['list_path']);
+            $uid = $this->request->get['uid'];
             $mailbox = Hm_IMAP_List::get_connected_mailbox($path[1]);
             if ($mailbox && $mailbox->authed()) {
                 list ($msg_struct, $msg_struct_first, $msg_text, $part) = $mailbox->get_structured_message(hex2bin($path[2]), $this->request->get['uid'], false, true);
                 $msg_header = $mailbox->get_message_headers(hex2bin($path[2]), $this->request->get['uid']);
                 if (!array_key_exists('From', $msg_header) || count($msg_header) == 0) {
+                    $this->out('imap_compose_error', 'Could not open the IMAP draft. No attachments were added.');
                     return;
                 }
 
                 # Attachment Download
                 # Draft attachments must be redownloaded and added to the file cache to prevent
                 # attachments from being deleted when editing a previously saved draft.
-                $attached_files = [];
-                $this->session->set('uploaded_files', array());
+                $attachment_parts = [];
                 if (array_key_exists(0, $msg_struct) && array_key_exists('subs', $msg_struct[0])) {
                     foreach ($msg_struct[0]['subs'] as $ind => $sub) {
-                        if ($ind != '0.1') {
-                            $new_attachment['basename'] = $sub['description'];
-                            $new_attachment['name'] = $sub['description'];
+                        $name = $sub['description'] ?? false;
+                        if ($ind != '0.1' && is_string($name) && trim($name) !== '' && basename($name) === $name) {
+                            $new_attachment['basename'] = $sub['description'] ?? false;
+                            $new_attachment['name'] = $name;
                             $new_attachment['size'] = $sub['size'];
                             $new_attachment['type'] = $sub['type'];
                             $file_path = $this->config->get('attachment_dir').DIRECTORY_SEPARATOR.$new_attachment['name'];
-                            $content = Hm_Crypt::ciphertext($mailbox->get_message_content(hex2bin($path[2]), $this->request->get['uid'], $ind), Hm_Request_Key::generate());
-                            file_put_contents($file_path, $content);
                             $new_attachment['tmp_name'] = $file_path;
                             $new_attachment['filename'] = $file_path;
-                            $attached_files[$this->request->get['uid']][] = $new_attachment;
+                            $attachment_parts[$ind] = $new_attachment;
                         }
                     }
                 }
-                $this->session->set('uploaded_files', $attached_files);
+                $attachments = download_imap_attachments($mailbox, hex2bin($path[2]), $uid, $attachment_parts);
+                if ($attachments === null) {
+                    $this->out('imap_compose_error', 'Could not open the IMAP draft. No attachments were added.');
+                    return;
+                }
+                $this->session->set('uploaded_files', $attachments ? [$uid => $attachments] : []);
 
                 $imap_draft = array(
                     'From' => $msg_header['From'],
@@ -112,7 +118,7 @@ class Hm_Handler_load_smtp_is_imap_draft extends Hm_Handler_Module {
                 }
                 return;
             }
-            Hm_Msgs::add('Could not load the IMAP mailbox.', 'danger');
+            $this->out('imap_compose_error', 'Could not open the IMAP draft. No attachments were added.');
         }
     }
 }
@@ -128,18 +134,23 @@ class Hm_Handler_load_smtp_is_imap_forward_as_attachment extends Hm_Handler_Modu
         }
 
         if (array_key_exists('forward_as_attachment', $this->request->get)) {
+            $this->session->set('uploaded_files', array());
             $path = explode('_', $this->request->get['list_path']);
             $mailbox = Hm_IMAP_List::get_connected_mailbox($path[1]);
             if ($mailbox && $mailbox->authed()) {
                 $msg_header = $mailbox->get_message_headers(hex2bin($path[2]), $this->request->get['uid']);
                 if (!array_key_exists('From', $msg_header) || count($msg_header) == 0) {
+                    $this->out('imap_compose_error', 'Could not load the IMAP message. No attachments were added.');
                     return;
                 }
                 $content = $mailbox->get_message_content(hex2bin($path[2]), $this->request->get['uid']);
+                if ($content === null) {
+                    $this->out('imap_compose_error', 'Could not load the IMAP message. No attachments were added.');
+                    return;
+                }
 
                 # Attachment Download
                 $attached_files = [];
-                $this->session->set('uploaded_files', array());
 
                 $file_dir = $this->config->get('attachment_dir') . DIRECTORY_SEPARATOR . md5($this->session->get('username', false)) . DIRECTORY_SEPARATOR;
                 if (!is_dir($file_dir)) {
@@ -161,6 +172,9 @@ class Hm_Handler_load_smtp_is_imap_forward_as_attachment extends Hm_Handler_Modu
                 $this->session->set('uploaded_files', $attached_files);
                 $this->out('as_attr', true);
             }
+            else {
+                $this->out('imap_compose_error', 'Could not load the IMAP message. No attachments were added.');
+            }
         }
     }
 }
@@ -175,39 +189,48 @@ class Hm_Handler_load_smtp_is_imap_forward extends Hm_Handler_Module
             return;
         }
         if (array_key_exists('forward', $this->request->get)) {
+            $this->session->set('uploaded_files', array());
             $path = explode('_', $this->request->get['list_path']);
+            $uid = $this->request->get['uid'];
             $mailbox = Hm_IMAP_List::get_connected_mailbox($path[1]);
             if ($mailbox && $mailbox->authed()) {
                 list ($msg_struct, $msg_struct_first, $msg_text, $part) = $mailbox->get_structured_message(hex2bin($path[2]), $this->request->get['uid'], false, true);
                 $msg_header = $mailbox->get_message_headers(hex2bin($path[2]), $this->request->get['uid']);
                 if (!array_key_exists('From', $msg_header) || count($msg_header) == 0) {
+                    $this->out('imap_compose_error', 'Could not load the IMAP message. No attachments were added.');
                     return;
                 }
 
                 # Attachment Download
-                $attached_files = [];
-                $this->session->set('uploaded_files', array());
+                $attachment_parts = [];
                 if (array_key_exists(0, $msg_struct) && array_key_exists('subs', $msg_struct[0])) {
                     $file_dir = $this->config->get('attachment_dir') . DIRECTORY_SEPARATOR . md5($this->session->get('username', false)) . DIRECTORY_SEPARATOR;
                     if (!is_dir($file_dir)) {
                         mkdir($file_dir);
                     }
                     foreach ($msg_struct[0]['subs'] as $ind => $sub) {
-                        if ($ind != '0.1') {
-                            $new_attachment['basename'] = $sub['description'];
-                            $new_attachment['name'] = $sub['attributes']['name'] ?? $sub['attributes']['filename']; // some file types (i.e. pdf) use the filename attribute instead of name.
+                        $name = $sub['attributes']['name'] ?? $sub['attributes']['filename'] ?? false;
+                        if ($ind != '0.1' && is_string($name) && trim($name) !== '' && basename($name) === $name) {
+                            $new_attachment['basename'] = $sub['description'] ?? false;
+                            $new_attachment['name'] = $name;
                             $new_attachment['size'] = $sub['size'];
                             $new_attachment['type'] = $sub['type'] . "/" . $sub['subtype'];
                             $file_path = $file_dir . $new_attachment['name'];
-                            $content = Hm_Crypt::ciphertext($mailbox->get_message_content(hex2bin($path[2]), $this->request->get['uid'], $ind), Hm_Request_Key::generate());
-                            file_put_contents($file_path, $content);
                             $new_attachment['tmp_name'] = $file_path;
                             $new_attachment['filename'] = $file_path;
-                            $attached_files[$this->request->get['uid']][] = $new_attachment;
+                            $attachment_parts[$ind] = $new_attachment;
                         }
                     }
                 }
-                $this->session->set('uploaded_files', $attached_files);
+                $attachments = download_imap_attachments($mailbox, hex2bin($path[2]), $uid, $attachment_parts);
+                if ($attachments === null) {
+                    $this->out('imap_compose_error', 'Could not load the IMAP message. No attachments were added.');
+                    return;
+                }
+                $this->session->set('uploaded_files', $attachments ? [$uid => $attachments] : []);
+            }
+            else {
+                $this->out('imap_compose_error', 'Could not load the IMAP message. No attachments were added.');
             }
         }
     }
@@ -446,9 +469,14 @@ class Hm_Handler_load_smtp_servers_from_config extends Hm_Handler_Module {
             $draft_id = $this->request->get['uid'];
         }
 
+        // A new reply has no attachments, even if its message UID matches a draft key.
+        $uploadedFiles = in_array($reply_type, ['reply', 'reply_all'], true)
+            ? []
+            : get_uploaded_files($draft_id, $this->session);
+
         /* Unprotected so a failed send can replace this with the files just posted.
            A protected value cannot be overwritten by the submit handler. */
-        $this->out('uploaded_files', get_uploaded_files($draft_id, $this->session), false);
+        $this->out('uploaded_files', $uploadedFiles, false);
         $settings = $this->user_config;
         $compose_type = $settings->get('smtp_compose_type_setting', DEFAULT_SMTP_COMPOSE_TYPE);
         if ($this->get('is_mobile', false)) {
@@ -1052,6 +1080,9 @@ class Hm_Output_compose_form_start extends Hm_Output_Module {
         $res .= '<div class="row justify-content-md-center">';
         $res .= '<div class="col col-lg-10 col-xl-8">';
         $res .= '<form class="compose_form p-4" method="post" action="'.$this->build_page_url('compose').'" data-reminder="' . $this->get('enable_attachment_reminder', 0) . '" data-compose-type="'.$this->get('smtp_compose_type', DEFAULT_SMTP_COMPOSE_TYPE).'">';
+        if ($error = $this->get('imap_compose_error')) {
+            $res .= '<div class="alert alert-danger" role="alert">'.$this->html_safe($this->trans($error)).'</div>';
+        }
         return $res;
     }
 }
@@ -1130,6 +1161,19 @@ class Hm_Output_compose_form_content extends Hm_Output_Module {
         $smtp_id = false;
         $draft_id = $this->get('compose_draft_id', 0);
 
+        // Failed drafts and forwards as attachments must not become replies to the cached sender.
+        if ($this->get('imap_compose_error') && !$reply_type) {
+            $reply = [];
+            $draft_id = 0;
+            $msg_path = '';
+            $msg_uid = '';
+        }
+        // A reply or forward whose original could not be read is not linked to it.
+        if ($this->get('imap_compose_error') && !$reply) {
+            $msg_path = '';
+            $msg_uid = '';
+        }
+
         if (!empty($reply)) {
             list($to, $cc, $subject, $body, $in_reply_to) = format_reply_fields(
                 $reply['msg_text'], $reply['msg_headers'], $reply['msg_struct'], $html, $this, $reply_type);
@@ -1196,7 +1240,7 @@ class Hm_Output_compose_form_content extends Hm_Output_Module {
         }
 
         // User clicked on compose
-        if ($reply_type) {
+        if ($reply_type && !empty($reply)) {
             $imap_server_id = explode('_', $msg_path)[1];
             $imap_server = Hm_IMAP_List::get($imap_server_id, false);
             $reply_from = process_address_fld($reply['msg_headers']['From']);
@@ -1315,7 +1359,7 @@ class Hm_Output_compose_form_content extends Hm_Output_Module {
                 schedule_dropdown($this).
             '</div>';
 
-        if ($this->get('list_path') && ($reply_type == 'reply' || $reply_type == 'reply_all')) {
+        if ($this->get('list_path') && $msg_path && ($reply_type == 'reply' || $reply_type == 'reply_all')) {
             $res .= '<input class="smtp_send_archive btn btn-primary mt-3" type="button" value="'.$this->trans('Send & Archive').'" name="smtp_send" '.$send_disabled.'/>';
         }
 

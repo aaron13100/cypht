@@ -117,7 +117,7 @@ class Hm_Mailbox {
 
     public function get_folder_status($folder, $report_error = true) {
         if (! $this->authed()) {
-            return;
+            return $this->type === self::TYPE_IMAP ? [] : null;
         }
         if ($this->is_imap()) {
             return $this->connection->get_mailbox_status($folder);
@@ -280,7 +280,7 @@ class Hm_Mailbox {
 
     public function get_special_use_mailboxes($folder = false) {
         if (! $this->authed()) {
-            return;
+            return $this->type === self::TYPE_IMAP ? [] : null;
         }
         if ($this->is_imap()) {
             return $this->connection->get_special_use_mailboxes($folder);
@@ -311,7 +311,7 @@ class Hm_Mailbox {
 
     public function get_message_headers($folder, $msg_id) {
         if (! $this->select_folder($folder)) {
-            return;
+            return $this->type === self::TYPE_IMAP ? [] : null;
         }
         if ($this->is_imap()) {
             return $this->connection->get_message_headers($msg_id);
@@ -328,11 +328,12 @@ class Hm_Mailbox {
         if (! $this->select_folder($folder)) {
             return;
         }
-        if ($this->is_imap()) {
-            return $this->connection->get_message_content($msg_id, $part);
-        } else {
-            return $this->connection->get_message_content($msg_id, $part);
+        $content = $this->connection->get_message_content($msg_id, $part);
+        /* The low-level reader can return a fragment. Mailbox actions need the entire message. */
+        if ($this->type === self::TYPE_IMAP && !$this->authed()) {
+            return null;
         }
+        return $content;
     }
 
     public function get_structured_message($folder, $msg_id, $part, $text_only, $support_mstnef = false, $enable_amp_email = false) {
@@ -392,7 +393,7 @@ class Hm_Mailbox {
                     }
                 }
             }
-            if (isset($msg_struct_current['subtype']) && in_array(mb_strtolower($msg_struct_current['subtype']), array('html', 'x-amp-html'))) {
+            if ($this->authed() && isset($msg_struct_current['subtype']) && in_array(mb_strtolower($msg_struct_current['subtype']), array('html', 'x-amp-html'))) {
                 $msg_text = add_attached_images($msg_text, $msg_id, $msg_struct, $this->connection);
             }
             return [$msg_struct, $msg_struct_current, $msg_text, $part];
@@ -467,21 +468,15 @@ class Hm_Mailbox {
                         }
                     }
                     $start_cb($part_struct['type'] . '/' . $part_struct['subtype'] . $charset, $part_name);
-                    $output_line = '';
-                    while($line = $this->connection->read_stream_line()) {
+                    while (($line = $this->connection->read_stream_line()) !== false) {
                         if ($encoding == 'quoted-printable') {
                             $line = quoted_printable_decode($line);
                         }
                         elseif ($encoding == 'base64') {
                             $line = base64_decode($line);
                         }
-                        echo $output_line;
-                        $output_line = $line;
+                        echo $line;
                     }
-                    if ($part_struct['type'] == 'text') {
-                        $output_line = preg_replace("/\)(\r\n)$/m", '$1', $output_line);
-                    }
-                    echo $output_line;
                 }
             }
         } else {
@@ -495,8 +490,11 @@ class Hm_Mailbox {
         }
         if ($this->is_imap()) {
             $msg = $this->connection->get_message_content($msg_id, 0, false, false);
-            if ($msg) {
+            if ($msg && $this->authed()) {
                 $struct = $this->connection->get_message_structure($msg_id);
+                if (!$this->authed()) {
+                    return;
+                }
                 $attachment_id = get_attachment_id_for_mail_parser($struct, $part_id);
                 if ($attachment_id !== false) {
                     $msg = remove_attachment($attachment_id, $msg);

@@ -3,6 +3,40 @@
 
 if (!defined('DEBUG_MODE')) { die(); }
 
+/**
+ * Fetch compose attachments from IMAP before writing any shared attachment paths.
+ * @param array $attachments Attachment metadata keyed by IMAP part number.
+ * @return array|null Published attachment metadata, or null on failure.
+ */
+if (!hm_exists('download_imap_attachments')) {
+function download_imap_attachments($mailbox, $folder, $uid, array $attachments): ?array {
+    $staged = [];
+    foreach ($attachments as $part => $attachment) {
+        $content = $mailbox->get_message_content($folder, $uid, $part);
+        if ($content === null) {
+            return null;
+        }
+        $ciphertext = Hm_Crypt::ciphertext($content, Hm_Request_Key::generate());
+        unset($content);
+        $size = strlen($ciphertext);
+        $stream = tmpfile();
+        if ($stream === false || fwrite($stream, $ciphertext) !== $size || !rewind($stream)) {
+            Hm_Debug::add('Could not stage the IMAP attachment.');
+            return null;
+        }
+        unset($ciphertext);
+        $staged[] = [$attachment['filename'], $stream, $size];
+    }
+
+    foreach ($staged as [$filename, $stream, $size]) {
+        if (file_put_contents($filename, $stream) !== $size) {
+            Hm_Debug::add('Could not write the IMAP attachment.');
+            return null;
+        }
+    }
+    return array_values($attachments);
+}}
+
 if (!hm_exists('connect_to_smtp_server')) {
     function connect_to_smtp_server($address, $name, $port, $user, $pass, $tls, $type, $server_id = false, $tls_verify = null) {
         $target = hm_server_connect_target($address, null);
@@ -118,6 +152,9 @@ function send_scheduled_message($handler, $imapMailbox, $folder, $msg_id, $send_
             }
 
             $msg_content = $imapMailbox->get_message_content($folder, $msg_id, 0);
+            if ($msg_content === null) {
+                return false;
+            }
             $from = process_address_fld($msg_headers['From']);
 
             $msg_content = preg_replace("/^X-Schedule:.*(\r?\n[ \t]+.*)*\r?\n?/im", '', $msg_content);
@@ -144,6 +181,9 @@ function reschedule_message_sending($handler, $mailbox, $msg_id, $folder, $new_d
         return send_scheduled_message($handler, $mailbox, $folder, $msg_id, true);
     }
     $msg = $mailbox->get_message_content($folder, $msg_id, 0);
+    if ($msg === null) {
+        return false;
+    }
     $new_date = get_scheduled_date($new_date);
     preg_match("/^X-Schedule:.*(\r?\n[ \t]+.*)*\r?\n?/im", $msg, $matches);
 

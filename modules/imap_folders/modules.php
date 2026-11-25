@@ -151,6 +151,9 @@ class Hm_Handler_process_accept_special_folders extends Hm_Handler_Module {
                     'junk' => 'Junk'
                 );
             } else {
+                if (!$mailbox->authed()) {
+                    return;
+                }
                 $specials[$form['imap_server_id']] = array(
                     'sent' => $exposed['sent'] ?? '',
                     'draft' => $exposed['drafts'] ?? '',

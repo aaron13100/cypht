@@ -515,6 +515,724 @@
       ]
     },
     {
+      "id": "imap-failed-compose",
+      "title": "Failed draft and attachment opens",
+      "description": "A failed open must not turn a blank message into a reply or retain the original message identity.",
+      "tests": [
+        "Hm_Test_Smtp_Attachment_Chunks::test_failed_imap_compose_does_not_turn_into_a_reply"
+      ],
+      "cases": [
+        {
+          "id": "ignore-cached-reply-after-failed-open",
+          "description": "A cached message and a draft key are present when the IMAP read fails.",
+          "input": {
+            "from": "alice@example.org",
+            "to": "bob@example.org",
+            "subject": "Cached subject",
+            "body": "Cached body",
+            "draft_id": 7,
+            "path": "imap_src_494e424f58",
+            "uid": "1"
+          },
+          "expected": {
+            "recipient": "",
+            "draft_id": 0,
+            "uid": "",
+            "path": "",
+            "cached_subject": false,
+            "cached_body": false
+          }
+        },
+        {
+          "id": "unlink-forward-without-original",
+          "description": "The original message of a forward could not be read and nothing is cached for it.",
+          "input": {
+            "from": "alice@example.org",
+            "to": "bob@example.org",
+            "subject": "Unread subject",
+            "body": "Unread body",
+            "draft_id": 7,
+            "path": "imap_src_494e424f58",
+            "uid": "1",
+            "reply_type": "forward",
+            "cached_message": false
+          },
+          "expected": {
+            "recipient": "",
+            "draft_id": 7,
+            "uid": "",
+            "path": "",
+            "cached_subject": false,
+            "cached_body": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "compose-attachment-ownership",
+      "title": "Attachments shown when composing mail",
+      "description": "A new reply must start without inherited attachments. A forward and an explicitly opened draft retain their own attachments.",
+      "tests": [
+        "Hm_Test_Smtp_Attachment_Chunks::test_compose_renders_only_its_own_attachments"
+      ],
+      "cases": [
+        {
+          "id": "interrupted-reply-excludes-other-attachment",
+          "description": "An interrupted reply has the same message number as a forward from another account.",
+          "input": { "action": "reply", "interrupted": true, "attachment": "account-a.pdf" },
+          "expected": { "attachments": [] }
+        },
+        {
+          "id": "interrupted-reply-all-excludes-other-attachment",
+          "description": "An interrupted Reply All has the same message number as a forward from another account.",
+          "input": { "action": "reply_all", "interrupted": true, "attachment": "account-a.pdf" },
+          "expected": { "attachments": [] }
+        },
+        {
+          "id": "complete-reply-excludes-other-attachment",
+          "description": "A reply whose original message loads successfully starts without the other account's file.",
+          "input": { "action": "reply", "interrupted": false, "attachment": "account-a.pdf" },
+          "expected": { "attachments": [] }
+        },
+        {
+          "id": "forward-keeps-downloaded-attachment-on-later-failure",
+          "description": "A forward retains its own attachment when a later read of the original fails.",
+          "input": { "action": "forward", "interrupted": true, "attachment": "forwarded.pdf" },
+          "expected": { "attachments": ["forwarded.pdf"] }
+        },
+        {
+          "id": "opened-draft-keeps-attachment",
+          "description": "An explicitly opened saved draft retains its attachment.",
+          "input": { "action": "open-draft", "attachment": "draft.pdf" },
+          "expected": { "attachments": ["draft.pdf"] }
+        }
+      ]
+    },
+    {
+      "id": "imap-compose-attachment-download",
+      "title": "Interrupted compose attachment downloads",
+      "description": "A failed IMAP download must not replace or remove another compose window's attachments.",
+      "tests": [
+        "Hm_Test_Smtp_Attachment_Chunks::test_interrupted_imap_download_leaves_other_compose_files_alone"
+      ],
+      "cases": [
+        {
+          "id": "keep-earlier-attachment",
+          "description": "An existing invoice remains intact when the next part fails.",
+          "input": { "invoice": "previous file", "replacement": null },
+          "expected": { "invoice": "previous file" }
+        },
+        {
+          "id": "keep-concurrent-attachment",
+          "description": "Another compose window saves an invoice while the second part is being fetched.",
+          "input": { "invoice": "previous file", "replacement": "new invoice" },
+          "expected": { "invoice": "new invoice" }
+        }
+      ]
+    },
+    {
+      "id": "imap-interrupted-message-fetch",
+      "title": "IMAP message, attachment and folder reads",
+      "description": "A reader can return received bytes, but mailbox actions must not use a disconnected fetch as a complete message.",
+      "tests": [
+        "Hm_Test_IMAP_Read::testInterruptedFetch"
+      ],
+      "cases": [
+        {
+          "id": "imap-disconnect-during-body",
+          "description": "The connection closes before the declared message body is finished.",
+          "input": {
+            "reply": "* 1 FETCH (BODY[1] {40}\r\npartial body"
+          },
+          "expected": {
+            "body": "partial body",
+            "cached": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-disconnect-during-fetch-completion",
+          "description": "The server sends the body but closes mid-line after a tagged OK.",
+          "input": {
+            "reply": "* 1 FETCH (BODY[1] {5}\r\nhello)\r\nA1 OK truncated"
+          },
+          "expected": {
+            "body": "hello",
+            "cached": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-download-final-zero",
+          "description": "A text attachment ends in a line containing just zero.",
+          "input": {
+            "operation": "download",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {4}\r\nx\r\n0)\r\nA2 OK done\r\n"
+          },
+          "expected": {
+            "download": "x\r\n0",
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-interrupted-download-final-zero",
+          "description": "The server closes after the last byte of the attachment.",
+          "input": {
+            "operation": "download",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {4}\r\nx\r\n0"
+          },
+          "expected": {
+            "download": "x\r\n0",
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-source-cut",
+          "description": "A connection lost during the tagged BODYSTRUCTURE completion leaves no source to copy or download.",
+          "input": {
+            "operation": "source",
+            "reply": "* 1 FETCH (UID 1 BODY[] {5}\r\nhello)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA2 OK do"
+          },
+          "expected": {
+            "source": null,
+            "download": false,
+            "copy": false,
+            "warning": true,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-source-complete",
+          "description": "Complete source is escaped for display and available to both actions.",
+          "input": {
+            "operation": "source",
+            "reply": "* 1 FETCH (UID 1 BODY[] {5}\r\n<abc>)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA2 OK done\r\n"
+          },
+          "expected": {
+            "source": "&lt;abc&gt;",
+            "download": true,
+            "copy": true,
+            "warning": false,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-source-zero",
+          "description": "A single zero is valid source text.",
+          "input": {
+            "operation": "source",
+            "reply": "* 1 FETCH (UID 1 BODY[] {1}\r\n0)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA2 OK done\r\n"
+          },
+          "expected": {
+            "source": "0",
+            "download": true,
+            "copy": true,
+            "warning": false,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-incomplete-raw-message",
+          "description": "The mailbox must not pass a partial source message to other actions.",
+          "input": {
+            "operation": "raw",
+            "reply": "* 1 FETCH (UID 1 BODY[] {46}\r\nSubject: hello\r\n\r\nthis"
+          },
+          "expected": {
+            "body": null,
+            "headers": [],
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-complete-raw-message",
+          "description": "A complete raw message is available to mailbox actions.",
+          "input": {
+            "operation": "raw",
+            "reply": "* 1 FETCH (UID 1 BODY[] {5}\r\nhello)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA2 OK done\r\n"
+          },
+          "expected": {
+            "body": "hello",
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-interrupted-snooze",
+          "description": "Snoozing stops when the message fetch is interrupted.",
+          "input": {
+            "operation": "snooze",
+            "reply": "* 1 FETCH (UID 1 BODY[] {46}\r\nSubject: hello\r\n\r\nthis"
+          },
+          "expected": {
+            "result": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-interrupted-reply",
+          "description": "The session must not cache an interrupted message for replies.",
+          "input": {
+            "operation": "reply",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {40}\r\npartial"
+          },
+          "expected": {
+            "cached": false,
+            "state": "disconnected",
+            "error": "Could not load the IMAP message."
+          }
+        },
+        {
+          "id": "imap-interrupted-view",
+          "description": "Opening an interrupted message stops before displaying incomplete content.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {40}\r\npartial"
+          },
+          "expected": {
+            "cached": false,
+            "text": null,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-archive",
+          "description": "A lost STATUS reply stops an archive to the original folder.",
+          "input": {
+            "operation": "archive",
+            "reply": "* STATUS Archive (MESSAGES 11)\r\nA1 OK cut"
+          },
+          "expected": {
+            "reported": "danger",
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-batch",
+          "description": "Losing the connection during the first copy must not count either folder as moved.",
+          "input": {
+            "operation": "batch",
+            "reply": "* STATUS Archive/INBOX (MESSAGES 11)\r\nA1 OK done\r\nA2 OK cut"
+          },
+          "expected": {
+            "moved": [],
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-expand",
+          "description": "An interrupted folder listing must not replace the folder pane or fill its cache.",
+          "input": {
+            "operation": "expand",
+            "reply": "* CAPABILITY IMAP4rev1\r\nA1 OK done\r\n* CAPABILITY IMAP4rev1\r\nA2 OK done\r\n* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"Sent\"\r\nA3 OK cut"
+          },
+          "expected": {
+            "cached": false,
+            "folders": null,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-empty-folder",
+          "description": "A complete empty listing still caches the default INBOX.",
+          "input": {
+            "operation": "expand",
+            "reply": "* CAPABILITY IMAP4rev1\r\nA1 OK done\r\n* CAPABILITY IMAP4rev1\r\nA2 OK done\r\nA3 OK done\r\n"
+          },
+          "expected": {
+            "cached": true,
+            "folders": ["INBOX"],
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-remove",
+          "description": "Attachment removal stops if the structure read fails after a complete body.",
+          "input": {
+            "operation": "remove",
+            "reply": "* 1 FETCH (UID 1 BODY[] {5}\r\nhello)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE ((\"text\" \"plain\""
+          },
+          "expected": {
+            "result": null,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-view-filename",
+          "description": "Opening a message stops before parsing an incomplete literal filename.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"text\" \"plain\" NIL NIL NIL \"7bit\" 5 1)(\"application\" \"pdf\" (\"name\" {12}\r\nreport"
+          },
+          "expected": {
+            "cached": false,
+            "text": null,
+            "has_status": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-reply-filename",
+          "description": "Replying stops when a multipart filename is cut short.",
+          "input": {
+            "operation": "reply",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"text\" \"plain\" NIL NIL NIL \"7bit\" 5 1)(\"application\" \"pdf\" (\"name\" {12}\r\nreport"
+          },
+          "expected": {
+            "cached": false,
+            "state": "disconnected",
+            "error": "Could not load the IMAP message."
+          }
+        },
+        {
+          "id": "imap-view-headers",
+          "description": "A complete body followed by interrupted headers must not produce a cacheable response.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {5}\r\nhello)\r\nA2 OK done\r\n* 1 FETCH (UID 1 BODY[HEADER] {40}\r\nFrom:"
+          },
+          "expected": {
+            "cached": false,
+            "text": null,
+            "pgp": false,
+            "has_status": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-complete-view",
+          "description": "Opening a complete message includes folder status for the browser cache.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {5}\r\nhello)\r\nA2 OK done\r\n* 1 FETCH (UID 1 BODY[HEADER] {93}\r\nFrom: from@example.org\r\nTo: to@example.org\r\nX-Schedule: 2020-01-01\r\nX-Profile-ID: profile\r\n\r\n)\r\nA3 OK done\r\n"
+          },
+          "expected": {
+            "text": "hello",
+            "pgp": false,
+            "has_status": true,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-complete-pgp-view",
+          "description": "A complete message with the PGP marker still enables the message controls.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {27}\r\n-----BEGIN PGP MESSAGE-----)\r\nA2 OK done\r\n* 1 FETCH (UID 1 BODY[HEADER] {93}\r\nFrom: from@example.org\r\nTo: to@example.org\r\nX-Schedule: 2020-01-01\r\nX-Profile-ID: profile\r\n\r\n)\r\nA3 OK done\r\n"
+          },
+          "expected": {
+            "text": "-----BEGIN PGP MESSAGE-----",
+            "pgp": true,
+            "has_status": true,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-special-cut",
+          "description": "Interrupted discovery leaves the stored folder mappings intact.",
+          "input": {
+            "operation": "special",
+            "reply": "* LIST (\\Sent) \"/\" {9}\r\nSent"
+          },
+          "expected": {
+            "folders": {
+              "sent": "Old",
+              "trash": "Bin"
+            },
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-special-good",
+          "description": "A complete literal identifies the Sent folder.",
+          "input": {
+            "operation": "special",
+            "reply": "* LIST (\\Sent) \"/\" {9}\r\nSent Mail\r\nA1 OK done\r\n"
+          },
+          "expected": {
+            "folders": {
+              "sent": "Sent Mail",
+              "draft": "",
+              "trash": "",
+              "archive": "",
+              "junk": ""
+            },
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-download-paren",
+          "description": "A text download retains a genuine closing parenthesis after a multibyte character.",
+          "input": {
+            "operation": "download",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 11 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {11}\r\ncafé (1)\r\n)\r\nA2 OK done\r\n"
+          },
+          "expected": {
+            "download": "café (1)\r\n",
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-snoozed-list",
+          "description": "Losing the connection during Snoozed folder discovery must not clear its cached rows.",
+          "input": {
+            "operation": "snoozed-list",
+            "reply": "* STATUS Snoozed (MESSAGES 1)\r\nA1 OK cut"
+          },
+          "expected": {
+            "has_status": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-combined-cut",
+          "description": "An interrupted header refresh must not replace cached rows.",
+          "input": {
+            "operation": "combined",
+            "reply": "* SORT 1\r\nA1 OK sorted\r\n* 1 FETCH (UID 1 FLAGS () RFC822.SIZE 50 BODY[HEADER.FIELDS (SUBJECT)] {14}\r\nSubject: Hi!\r\n)\r\nA2 OK cut"
+          },
+          "expected": {
+            "has_status": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-combined-empty",
+          "description": "A successful empty result can replace cached rows.",
+          "input": {
+            "operation": "combined",
+            "reply": "* SORT\r\nA1 OK sorted\r\n"
+          },
+          "expected": {
+            "has_status": true,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-search-cut",
+          "description": "An interrupted header refresh must not replace cached rows.",
+          "input": {
+            "operation": "search",
+            "reply": "* SEARCH 1\r\nA1 OK sorted\r\n* 1 FETCH (UID 1 FLAGS () RFC822.SIZE 50 BODY[HEADER.FIELDS (SUBJECT)] {14}\r\nSubject: Hi!\r\n)\r\nA2 OK cut"
+          },
+          "expected": {
+            "has_status": false,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-search-empty",
+          "description": "A successful empty result can replace cached rows.",
+          "input": {
+            "operation": "search",
+            "reply": "* SEARCH\r\nA1 OK sorted\r\n"
+          },
+          "expected": {
+            "has_status": true,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-tag-cut",
+          "description": "A label fetch interrupted after a message row does not publish that row or complete the refresh.",
+          "input": {
+            "operation": "tag",
+            "reply": "* 1 FETCH (UID 1 FLAGS () INTERNALDATE \"{{INTERNALDATE}}\" RFC822.SIZE 50 BODY[HEADER.FIELDS (SUBJECT)] {14}\r\nSubject: Hi!\r\n)\r\nA1 OK fet"
+          },
+          "expected": {
+            "has_status": false,
+            "rows": [],
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-tag-hidden",
+          "description": "Hiding the only account completes the label refresh without fetching its messages.",
+          "input": {
+            "operation": "tag-hidden",
+            "reply": ""
+          },
+          "expected": {
+            "has_status": true,
+            "rows": [],
+            "wire": "",
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-tag-empty",
+          "description": "Only a completed label refresh may replace cached rows.",
+          "input": {
+            "operation": "tag",
+            "reply": "A1 OK fetched\r\n"
+          },
+          "expected": {
+            "has_status": true,
+            "rows": [],
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-tag-offline",
+          "description": "A healthy account's labeled message is available when another account's labeled message cannot be fetched.",
+          "input": {
+            "operation": "tag-offline",
+            "reply": "* 1 FETCH (UID 1 FLAGS () INTERNALDATE \"{{INTERNALDATE}}\" RFC822.SIZE 50 BODY[HEADER.FIELDS (SUBJECT)] {14}\r\nSubject: Hi!\r\n)\r\nA1 OK fetched\r\n"
+          },
+          "expected": {
+            "rows": [{ "server_id": "src", "uid": "1" }],
+            "has_status": false,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-tag-removed-offline",
+          "description": "A healthy account's labeled message remains visible after removing the last labeled message from an offline account.",
+          "input": {
+            "operation": "tag-removed-offline",
+            "reply": "* 1 FETCH (UID 1 FLAGS () INTERNALDATE \"{{INTERNALDATE}}\" RFC822.SIZE 50 BODY[HEADER.FIELDS (SUBJECT)] {14}\r\nSubject: Hi!\r\n)\r\nA1 OK fetched\r\n"
+          },
+          "expected": {
+            "rows": [{ "server_id": "src", "uid": "1" }],
+            "has_status": true,
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-combined-login",
+          "description": "An interrupted CAPABILITY during login must not clear cached Combined Inbox rows.",
+          "input": {
+            "operation": "combined-login",
+            "reply": "* OK ready\r\n* CAPABILITY IMAP4rev1\r\nA1 OK cap"
+          },
+          "expected": {
+            "has_status": false,
+            "state": "disconnected",
+            "wire": "A1 CAPABILITY\r\n"
+          }
+        },
+        {
+          "id": "imap-interrupted-html",
+          "description": "An interrupted HTML part must not reach inline image substitution.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"text\" \"html\" NIL NIL NIL \"quoted-printable\" 75 1 NIL NIL NIL NIL)(\"image\" \"png\" NIL \"<report@example.com>\" NIL \"base64\" 8 NIL NIL NIL NIL) \"related\" NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {75}\r\n<img src=3D\"cid:report=4"
+          },
+          "expected": {
+            "has_status": false,
+            "cached": false,
+            "text": null,
+            "state": "disconnected",
+            "wire": "A1 UID FETCH 1 BODYSTRUCTURE\r\nA2 UID FETCH 1 BODY[1]\r\n"
+          }
+        },
+        {
+          "id": "imap-page-cut",
+          "description": "A failed refresh must not publish an empty folder page.",
+          "input": {
+            "operation": "page",
+            "reply": "* SORT 1\r\nA1 OK sorted\r\n* 1 FETCH (UID 1 FLAGS () RFC822.SIZE 50 BODY[HEADER.FIELDS (SUBJECT)] {14}\r\nSubject: Hi!\r\n)\r\nA2 OK cut"
+          },
+          "expected": {
+            "has_status": false,
+            "page": null,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-page-empty",
+          "description": "A successful empty folder can replace a cached list.",
+          "input": {
+            "operation": "page",
+            "reply": "* SORT\r\nA1 OK sorted\r\n"
+          },
+          "expected": {
+            "has_status": true,
+            "page": [],
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-second-filename",
+          "description": "A truncated second literal marker must not trigger another read.",
+          "input": {
+            "operation": "view",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE ((\"text\" \"plain\" NIL NIL NIL \"7bit\" 5 1)(\"application\" \"pdf\" (\"name\" {10}\r\nreport.pdf) NIL NIL \"base64\" 100 NIL (\"attachment\" (\"filename\" {1"
+          },
+          "expected": {
+            "cached": false,
+            "text": null,
+            "reads": 2,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-interrupted-copy",
+          "description": "An interrupted cross-account copy must not store a fragment.",
+          "input": {
+            "operation": "copy",
+            "reply": "* 1 FETCH (UID 1 FLAGS (\\Seen) RFC822.SIZE 46)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[] {46}\r\nSubject: hello\r\n\r\nthis"
+          },
+          "expected": {
+            "writes": 0,
+            "moved": [],
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-interrupted-scheduled-send",
+          "description": "A scheduled message is not sent after the source disconnects.",
+          "input": {
+            "operation": "scheduled",
+            "reply": "* 1 FETCH (UID 1 BODY[HEADER] {93}\r\nFrom: from@example.org\r\nTo: to@example.org\r\nX-Schedule: 2020-01-01\r\nX-Profile-ID: profile\r\n\r\n)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[] {46}\r\nSubject: hello\r\n\r\nthis"
+          },
+          "expected": {
+            "calls": 0,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-complete-scheduled-send",
+          "description": "A lost STORE reply after delivery must not crash Sent-folder discovery.",
+          "input": {
+            "operation": "scheduled",
+            "reply": "* 1 FETCH (UID 1 BODY[HEADER] {93}\r\nFrom: from@example.org\r\nTo: to@example.org\r\nX-Schedule: 2020-01-01\r\nX-Profile-ID: profile\r\n\r\n)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[] {5}\r\nhello)\r\nA2 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA3 OK done\r\n"
+          },
+          "expected": {
+            "calls": 1,
+            "message": "hello",
+            "sent": true,
+            "state": "disconnected"
+          }
+        },
+        {
+          "id": "imap-complete-copy",
+          "description": "A complete cross-account copy writes the destination once.",
+          "input": {
+            "operation": "copy",
+            "reply": "* 1 FETCH (UID 1 FLAGS (\\Seen) RFC822.SIZE 46)\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[] {5}\r\nhello)\r\nA2 OK done\r\n* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA3 OK done\r\n"
+          },
+          "expected": {
+            "writes": 1,
+            "message": "hello\r\n",
+            "state": "selected"
+          }
+        },
+        {
+          "id": "imap-complete-reply",
+          "description": "A complete message and its headers can be cached for a reply.",
+          "input": {
+            "operation": "reply",
+            "reply": "* 1 FETCH (UID 1 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 4 2 NIL NIL NIL NIL))\r\nA1 OK done\r\n* 1 FETCH (UID 1 BODY[1] {5}\r\nhello)\r\nA2 OK done\r\n* 1 FETCH (UID 1 BODY[HEADER] {93}\r\nFrom: from@example.org\r\nTo: to@example.org\r\nX-Schedule: 2020-01-01\r\nX-Profile-ID: profile\r\n\r\n)\r\nA3 OK done\r\n"
+          },
+          "expected": {
+            "cached": true,
+            "state": "selected",
+            "error": null
+          }
+        }
+      ]
+    },
+    {
       "id": "mail-tls-verification",
       "title": "Mail server TLS verification",
       "description": "IMAP, SMTP, and autodiscovery verify certificates unless a server explicitly allows an insecure connection.",

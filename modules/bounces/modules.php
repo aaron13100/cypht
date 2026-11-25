@@ -47,6 +47,9 @@ class Hm_Handler_bounce_message_check extends Hm_Handler_Module {
             return false;
         }
         $raw = $mailbox->get_message_content(hex2bin($form['folder']), $form['imap_msg_uid'], 0);
+        if ($raw === null) {
+            return false;
+        }
         $parser = new Hm_Bounce_Parser();
         $events = $parser->parse((string) $raw, $headers);
         if (!$events) {

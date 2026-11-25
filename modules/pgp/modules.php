@@ -82,7 +82,7 @@ class Hm_Handler_pgp_message_check extends Hm_Handler_Module {
         /* TODO: Check for pgp parts, look at current part for pgp lines */
         $pgp = false;
         $struct = $this->get('msg_struct', array());
-        $text = $this->get('msg_text');
+        $text = $this->get('msg_text', '');
         if (mb_strpos($text, '----BEGIN PGP MESSAGE-----') !== false) {
             $pgp = true;
         }

@@ -547,6 +547,9 @@ class Hm_Handler_imap_download_attachment extends Hm_Handler_Module {
             }
 
             list(,, $msg_text) = $mailbox->get_structured_message(hex2bin($folder), $uid, $msg_part, $this->user_config->get('text_only_setting', false), true);
+            if (!$mailbox->authed()) {
+                return;
+            }
 
             $filepath = parse_mstnef([
                 'tnefBinary' => $msg_text,
@@ -778,6 +781,9 @@ class Hm_Handler_imap_folder_expand extends Hm_Handler_Module {
                     $count_children = $this->request->post['count_children'];
                 }
                 $msgs = $mailbox->get_subfolders(hex2bin($folder), $only_subscribed, $with_subscription, $count_children);
+                if (!$mailbox->authed()) {
+                    return;
+                }
                 if (isset($msgs[$folder])) {
                     unset($msgs[$folder]);
                 }
@@ -871,6 +877,9 @@ class Hm_Handler_imap_folder_page extends Hm_Handler_Module {
                     list($total, $results) = $mailbox->get_messages(hex2bin($form['folder']), $sort, $rev, $filter, $offset, $limit, $keyword, $existingEmails, $include_content_body, $active_body_structure);
                 } else {
                     list($total, $results) = $mailbox->get_messages(hex2bin($form['folder']), $sort, $rev, $filter, $offset, $limit, $keyword, null, $include_content_body, $active_body_structure);
+                }
+                if (!$mailbox->authed()) {
+                    return;
                 }
                 foreach ($results as $msg) {
                     $msg['server_id'] = $form['imap_server_id'];
@@ -1398,6 +1407,9 @@ class Hm_Handler_imap_search extends Hm_Handler_Module {
                 $folder = $this->request->post['folder'];
             }
             list($status, $msg_list) = merge_imap_search_results($ids, 'ALL', $this->session, $this->cache, array(hex2bin($folder)), MAX_PER_SOURCE, array(array(search_since_based_on_setting($this->user_config), $date), array($fld, $terms)));
+            if ($msg_list === false) {
+                return;
+            }
             $this->out('imap_search_results', $msg_list);
             $this->out('folder_status', $status);
             $this->out('imap_server_ids', $form['imap_server_ids']);
@@ -1508,15 +1520,21 @@ class Hm_Handler_imap_message_list extends Hm_Handler_Module {
             if (!$mailbox || !$mailbox->authed()) {
                 $server_name = isset($details['name']) && $details['name'] ? $details['name'] : $id;
                 Hm_Msgs::add(sprintf('Unable to connect to IMAP server "%s".', $server_name), 'warning');
-                continue;
+                return;
             }
 
             if($this->get('list_path') == 'snoozed' && !$mailbox->folder_exists('Snoozed')) {
+                if (!$mailbox->authed()) {
+                    return;
+                }
                 continue;
             }
             $enable_exclude_auto_bcc = $this->user_config->get('enable_exclude_auto_bcc_setting', DEFAULT_SETTING_ENABLE_EXCLUDE_AUTO_BCC);
 
             $search_folders = $expand_search ? array_keys($mailbox->get_folders()) : [hex2bin($folders[$key])];
+            if (!$mailbox->authed()) {
+                return;
+            }
             $remaining = $limit;
 
             foreach ($search_folders as $folder) {
@@ -1533,6 +1551,9 @@ class Hm_Handler_imap_message_list extends Hm_Handler_Module {
                 }
 
                 $headers = $mailbox->get_message_list($folder, $uids, $enable_exclude_auto_bcc);
+                if (!$mailbox->authed()) {
+                    return;
+                }
                 foreach ($uids as $uid) {
                     if (isset($headers[$uid])) {
                         $msg = $headers[$uid];
@@ -2166,6 +2187,9 @@ class Hm_Handler_imap_message_content extends Hm_Handler_Module {
                     $save_reply_text = true;
                 }
                 $msg_headers = $mailbox->get_message_headers(hex2bin($form['folder']), $form['imap_msg_uid']);
+                if (!$mailbox->authed()) {
+                    return;
+                }
 
                 $this->out('is_archive_folder', $mailbox->is_archive_folder($form['imap_server_id'], $this->user_config, $form['folder']));
                 $this->out('ews_inplace_archive_enabled', $mailbox->is_inplace_archive_enabled());
@@ -2252,18 +2276,25 @@ class Hm_Handler_imap_store_reply_details extends Hm_Handler_Module {
         $uid = $this->request->get['uid'];
 
         $mailbox = Hm_IMAP_List::get_connected_mailbox($server_id, $this->cache);
+        $loaded = false;
         if ($mailbox && $mailbox->authed()) {
             $prefetch = true;
             $mailbox->set_read_only($prefetch);
             $part = false;
             list($msg_struct, $msg_struct_current, $msg_text, $part) = $mailbox->get_structured_message(hex2bin($folder), $uid, $part, $this->user_config->get('text_only_setting', false));
             $msg_headers = $mailbox->get_message_headers(hex2bin($folder), $uid);
-
-            clear_existing_reply_details($this->session);
-            $msg_struct_current['type'] = 'text';
-            $msg_struct_current['subtype'] = 'plain';
-            $this->session->set(sprintf('reply_details_imap_%s_%s_%s', $server_id, $folder, $uid),
-                array('ts' => time(), 'msg_struct' => $msg_struct_current, 'msg_text' => $msg_text, 'msg_headers' => $msg_headers));
+            $loaded = $mailbox->authed();
+            if ($loaded) {
+                clear_existing_reply_details($this->session);
+                $msg_struct_current['type'] = 'text';
+                $msg_struct_current['subtype'] = 'plain';
+                $this->session->set(sprintf('reply_details_imap_%s_%s_%s', $server_id, $folder, $uid),
+                    array('ts' => time(), 'msg_struct' => $msg_struct_current, 'msg_text' => $msg_text, 'msg_headers' => $msg_headers));
+            }
+        }
+        // Only replies and forwards need these details; drafts and attached forwards load their own.
+        if (!$loaded && function_exists('get_reply_type') && get_reply_type($this->request->get)) {
+            $this->out('imap_compose_error', 'Could not load the IMAP message.');
         }
     }
 }

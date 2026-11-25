@@ -145,7 +145,7 @@ class Hm_Test_Hm_IMAP extends TestCase {
         $this->disconnect();
         $this->reset();
         Fake_IMAP_Server::$custom_responses['A3 CAPABILITY'] = "* CAPABILITY IMAP4rev1 LITERAL+ ".
-            "SASL-IR LOGIN-REFERRALS ID ENABLE IDLE AUTH=PLAIN STARTTLS\r\n";
+            "SASL-IR LOGIN-REFERRALS ID ENABLE IDLE AUTH=PLAIN STARTTLS\r\nA3 OK Capability completed\r\n";
         $this->connect();
         $this->assertEquals(array(array('delim' => '/', 'prefix' => '', 'class' => 'personal')), $this->imap->get_namespaces());
 
@@ -228,7 +228,7 @@ class Hm_Test_Hm_IMAP extends TestCase {
         require_once APP_PATH.'modules/core/functions.php';
         $this->reset();
         Fake_IMAP_Server::$custom_responses['A1 CAPABILITY'] = "* CAPABILITY IMAP4rev1 LITERAL+ ".
-            "SASL-IR LOGIN-REFERRALS ID ENABLE IDLE AUTH=PLAIN STARTTLS\r\n";
+            "SASL-IR LOGIN-REFERRALS ID ENABLE IDLE AUTH=PLAIN STARTTLS\r\nA1 OK Capability completed\r\n";
         $this->connect();
         $res = $this->debug();
         $this->assertEquals('A2 OK Begin TLS negotiation now', $res['responses'][1][0]);
@@ -250,7 +250,7 @@ class Hm_Test_Hm_IMAP extends TestCase {
         $this->reset();
         Hm_Functions::$crypto_enabled = false;
         Fake_IMAP_Server::$custom_responses['A1 CAPABILITY'] = "* CAPABILITY IMAP4rev1 LITERAL+ ".
-            "SASL-IR LOGIN-REFERRALS ID ENABLE IDLE AUTH=PLAIN STARTTLS\r\n";
+            "SASL-IR LOGIN-REFERRALS ID ENABLE IDLE AUTH=PLAIN STARTTLS\r\nA1 OK Capability completed\r\n";
         $this->connect();
         $res = $this->debug();
         $this->assertStringNotContainsString('LOGIN', implode("\n", array_keys($res['commands'])));

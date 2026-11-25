@@ -145,24 +145,31 @@ class Hm_Handler_imap_tag_content extends Hm_Handler_Module {
         $data_sources = imap_data_sources();
         $ids = array_map(function($ds) { return $ds['id']; }, $data_sources);
         $tag_id = $this->request->post['folder'];
-        if ($ids && $tag_id) {
+        if ($tag_id) {
             try {
                 $msg_list = [];
+                $complete = true;
                 foreach ($ids as $serverId) {
-                    $folders = Hm_Tags::getFolders($tag_id, $serverId);
+                    $folders = array_filter(Hm_Tags::getFolders($tag_id, $serverId));
                     if (!empty($folders)) {
                         $mailbox = Hm_IMAP_List::get_connected_mailbox($serverId, $this->cache);
                         $server_details = Hm_IMAP_List::dump($serverId);
-                        if ($mailbox && $mailbox->authed()) {
-                            foreach ($folders as $folder => $messageIds) {
-                                $messages = array_map(function($msg) use ($serverId, $folder, $server_details) {
-                                    $msg['server_id'] = $serverId;
-                                    $msg['folder'] = bin2hex($folder);
-                                    $msg['server_name'] = $server_details['name'];
-                                    return $msg;
-                                }, $mailbox->get_message_list($folder, $messageIds));
-                                $msg_list = array_merge($msg_list, $messages);
+                        if (!$mailbox || !$mailbox->authed()) {
+                            $complete = false;
+                            continue;
+                        }
+                        foreach ($folders as $folder => $messageIds) {
+                            $messages = array_map(function($msg) use ($serverId, $folder, $server_details) {
+                                $msg['server_id'] = $serverId;
+                                $msg['folder'] = bin2hex($folder);
+                                $msg['server_name'] = $server_details['name'];
+                                return $msg;
+                            }, $mailbox->get_message_list($folder, $messageIds));
+                            if (!$mailbox->authed()) {
+                                $complete = false;
+                                break;
                             }
+                            $msg_list = array_merge($msg_list, $messages);
                         }
                     }
                 }
@@ -177,6 +184,9 @@ class Hm_Handler_imap_tag_content extends Hm_Handler_Module {
                     return strtotime($b['internal_date']) - strtotime($a['internal_date']);
                 });
 
+                if ($complete) {
+                    $this->out('folder_status', []);
+                }
                 $this->out('imap_tag_data', $msg_list);
             } catch (\Throwable $th) {
                 Hm_Msgs::add('Failed to load tag messages: '.$th->getMessage(), 'danger');

@@ -73,7 +73,7 @@ class Hm_IMAP_Base {
         $literal_data = $this->fgets($line_length);
         $lit_size = strlen($literal_data);
         $current += $lit_size;
-        while ($lit_size < $size) {
+        while ($lit_size < $size && $this->isReadable()) {
             $chunk = $this->fgets($line_length);
             $chunk_size = strlen($chunk);
             $lit_size += $chunk_size;
@@ -85,7 +85,7 @@ class Hm_IMAP_Base {
             }
         }
         if ($this->max_read) {
-            while ($lit_size < $size) {
+            while ($lit_size < $size && $this->isReadable()) {
                 $temp = $this->fgets($line_length);
                 $lit_size += strlen($temp);
             }
@@ -194,28 +194,47 @@ class Hm_IMAP_Base {
             }
 
             /* if we found a worthwhile chunk add it to the results set */
-            if ($chunk) {
+            if ($chunk || ($char === '{' && $chunk === '0')) {
                 $parts[] = $chunk;
             }
         }
         return array($line_cont, $parts);
     }
 
+    protected function isReadable(): bool {
+        return $this->state !== 'disconnected';
+    }
+
     /**
-     * wrapper around fgets using $this->handle
-     * @param int $len max read length for fgets
-     * @return string data read from the IMAP server
+     * A timeout can return part of a line without setting EOF. Keep those
+     * bytes for the literal and attachment readers, but stop further reads.
+     * @param bool $requireLine Whether the caller needs a complete line in one read.
+     * @return string Data received, or an empty string on failure.
      */
-    protected function fgets($len=false) {
-        if (is_resource($this->handle) && !feof($this->handle)) {
-            if ($len) {
-                return fgets($this->handle, $len);
-            }
-            else {
-                return fgets($this->handle);
+    protected function fgets($len=false, bool $requireLine=false) {
+        if (!$this->isReadable()) {
+            return '';
+        }
+
+        $data = false;
+        $timedOut = false;
+        if (!Hm_Functions::stream_ended($this->handle)) {
+            $data = fgets($this->handle, $len ?: null);
+            $timedOut = stream_get_meta_data($this->handle)['timed_out'] ?? false;
+            $fullChunk = !$requireLine && $len && strlen((string) $data) === $len - 1;
+            if (!$timedOut && $data !== false && $data !== '' && (str_ends_with($data, "\n") || $fullChunk)) {
+                return $data;
             }
         }
-        return '';
+
+        $this->debug[] = $timedOut ? 'IMAP read timed out' : 'IMAP read failed or connection closed';
+        $this->state = 'disconnected';
+        $this->selected_mailbox = false;
+        if (is_resource($this->handle)) {
+            fclose($this->handle);
+        }
+        $this->handle = false;
+        return (string) $data;
     }
 
     /**
@@ -243,39 +262,25 @@ class Hm_IMAP_Base {
         do {
             $n++;
 
-            /* if we loose connection to the server while reading terminate */
-            if (Hm_Functions::stream_ended($this->handle)) {
+            if (!$this->isReadable()) {
                 break;
             }
 
-            /* read in a line up to 8192 bytes */
-            $result[$n] = $this->fgets($line_length);
-
-            /* keep track of how much we have read and break out if we max out. This can
-             * happen on large messages. We need this check to ensure we don't exhaust available
-             * memory */
-            $current_size += mb_strlen($result[$n]);
-            if ($max && $current_size > $max) {
-                $this->max_read = true;
-                break;
-            }
-
-            /* if the line is longer than 8192 bytes keep appending more reads until we find
-             * an end of line char. Keep checking the max read length as we go */
-            while(mb_substr($result[$n], -2) != "\r\n" && mb_substr($result[$n], -1) != "\n") {
-                if (!is_resource($this->handle) || feof($this->handle)) {
-                    break;
+            /* Don't expose a partial tagged OK when a read fails or hits the size limit. */
+            $line = '';
+            do {
+                $chunk = $this->fgets($line_length);
+                if (!$this->isReadable()) {
+                    break 2;
                 }
-                $result[$n] .= $this->fgets($line_length);
-                if ($result[$n] === false) {
-                    break;
-                }
-                $current_size += mb_strlen($result[$n]);
+                $current_size += mb_strlen($chunk);
                 if ($max && $current_size > $max) {
                     $this->max_read = true;
                     break 2;
                 }
-            }
+                $line .= $chunk;
+            } while (!str_ends_with($line, "\n"));
+            $result[$n] = $line;
 
             /* check line continuation marker and grab previous index and parsed chunks */
             if ($line_cont) {
@@ -297,7 +302,7 @@ class Hm_IMAP_Base {
             /* properly parse the line */
             else {
                 list($line_cont, $chunks) = $this->parse_line($result[$n], $current_size, $max, $line_length);
-                while ($this->literal_overflow) {
+                while ($this->isReadable() && $this->literal_overflow) {
                     $lit_text = $this->literal_overflow;
                     $this->literal_overflow = false;
                     $current_size += mb_strlen($lit_text);
@@ -410,7 +415,7 @@ class Hm_IMAP_Base {
         }
 
         /* pattern match the last line of a raw response */
-        else {
+        elseif ($data) {
             $line = array_pop($data);
             if (preg_match("/^A".$this->command_count." OK/i", $line)) {
                 $result = true;

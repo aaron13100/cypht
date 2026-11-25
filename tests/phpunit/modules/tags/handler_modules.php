@@ -255,11 +255,12 @@ class Hm_Test_Tags_Handler_Modules extends TestCase {
      * @preserveGlobalState disabled
      * @runInSeparateProcess
      */
-    public function test_imap_tag_content_noop_without_configured_sources() {
+    public function test_imap_tag_content_completes_without_configured_sources() {
         $test = new Handler_Test('imap_tag_content', 'tags');
         $test->post = array('folder' => 'tag1');
         $res = $test->run();
-        $this->assertArrayNotHasKey('imap_tag_data', $res->handler_response);
+        $this->assertSame([], $res->handler_response['imap_tag_data']);
+        $this->assertSame([], $res->handler_response['folder_status']);
     }
 
     /**

@@ -806,6 +806,9 @@ function merge_imap_search_results($ids, $search_type, $session, $hm_cache, $fol
                 $sent_folder = $mailbox->get_special_use_mailboxes('sent');
                 if (array_key_exists('sent', $sent_folder)) {
                     list($sent_status, $sent_results) = merge_imap_search_results($ids, $search_type, $session, $hm_cache, array($sent_folder['sent']), $limit, $terms, false);
+                    if ($sent_results === false) {
+                        return [[], false];
+                    }
                     $status = array_merge($status, $sent_status);
                 }
                 if ($folder == 'SPECIAL_USE_CHECK') {
@@ -846,6 +849,9 @@ function merge_imap_search_results($ids, $search_type, $session, $hm_cache, $fol
                     $msg['server_name'] = $server_details['name'];
                     $msg_list[] = $msg;
                 }
+            }
+            if (!$mailbox->authed()) {
+                return [[], false];
             }
             $status['imap_'.$id.'_'.bin2hex($folder)] = $mailbox->get_folder_state();
         }
@@ -1005,6 +1011,9 @@ function imap_move_different_server($ids, $action, $dest_path, $hm_cache) {
                             }
                         }
                         $msg = $mailbox->get_message_content(hex2bin($folder), $msg_id);
+                        if ($msg === null) {
+                            continue;
+                        }
                         $msg = str_replace("\r\n", "\n", $msg);
                         $msg = str_replace("\n", "\r\n", $msg);
                         $msg = rtrim($msg)."\r\n";
@@ -1385,6 +1394,9 @@ function snooze_message($mailbox, $msg_id, $folder, $snooze_tag) {
         $mailbox->message_action($folder, 'UNREAD', array($msg_id));
     }
     $msg = $mailbox->get_message_content($folder, $msg_id);
+    if ($msg === null) {
+        return false;
+    }
     preg_match("/^X-Snoozed:.*(\r?\n[ \t]+.*)*\r?\n?/im", $msg, $matches);
     if (count($matches)) {
         $msg = str_replace($matches[0], '', $msg);

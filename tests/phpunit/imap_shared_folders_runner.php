@@ -37,6 +37,7 @@ $imap = new class extends Hm_IMAP {
         return $response;
     }
 };
+$imap->state = 'connected';
 $imap->supported_extensions = array('list-status', 'list-extended', 'special-use');
 
 $owner = $imap->get_folder_list_by_level('Other Users');
